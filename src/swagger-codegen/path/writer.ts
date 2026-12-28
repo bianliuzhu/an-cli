@@ -2,7 +2,7 @@ import type { EndpointDefinition, EndpointDefinitionMap, PathParseConfig } from 
 
 import { clearDir, log, runWithConcurrency, writeFileRecursive } from '../../utils';
 import { PAD_END } from '../shared/constants';
-import { getIndentation, getLineEnding } from '../shared/format';
+import { formatJsDocComment, getIndentation, getLineEnding } from '../shared/format';
 import { getServerSegment } from '../shared/naming';
 
 // 限制并发文件写入数，避免在 macOS 上触发 EMFILE: too many open files
@@ -14,13 +14,7 @@ export class PathWriter {
 	private formatFileHeaderComment(description?: string): string[] {
 		if (!description) return [];
 
-		const lines = description.split('\n').map((line) => line.replace(/\*\//g, '*\\/'));
-
-		if (lines.length === 1) {
-			return [`/** ${lines[0]} */`];
-		}
-
-		return ['/**', ...lines.map((line) => ` * ${line}`), ' */'];
+		return formatJsDocComment(description);
 	}
 
 	constructor(config: PathParseConfig) {
