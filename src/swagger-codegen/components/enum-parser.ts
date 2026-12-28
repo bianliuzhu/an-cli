@@ -1,7 +1,7 @@
 import type { ConfigType, NonArraySchemaObject, RenderEntry, SchemaRenderResult } from '../types';
 
 import { isValidJSON, log } from '../../utils';
-import { getIndentation } from '../shared/format';
+import { formatJsDocComment, getIndentation } from '../shared/format';
 import {
 	adjustImportPathForSegment,
 	appendEnumSegment,
@@ -61,7 +61,7 @@ export class EnumParser {
 		if (enmuConfig?.comment) {
 			const rawComments = schemaValue[enmuConfig.comment];
 			if (rawComments && typeof rawComments === 'object' && !Array.isArray(rawComments)) {
-				const descriptionMap: Record<string, string> = {};
+				const descriptionMap = Object.create(null) as Record<string, string>;
 				// 使用排序后的键以确保顺序一致性
 				Object.entries(rawComments as Record<string, unknown>)
 					.sort((a, b) => a[0].localeCompare(b[0]))
@@ -186,10 +186,12 @@ export class EnumParser {
 			const memberName = /^[A-Za-z_$][\w$]*$/.test(rawMemberName) ? rawMemberName : JSON.stringify(rawMemberName);
 			const literalValue = isNumericEnum ? `${item}` : JSON.stringify(String(item));
 			const assignment = useConstObject ? `${memberName}: ${literalValue},` : `${memberName} = ${literalValue},`;
-			const description = descriptionMap?.[String(item)];
+			const descriptionKey = String(item);
+			const description = descriptionMap && Object.prototype.hasOwnProperty.call(descriptionMap, descriptionKey) ? descriptionMap[descriptionKey] : undefined;
 
-			if (description) {
-				return [`${getIndentation(this.config)}/** ${description} */`, `${getIndentation(this.config)}${assignment}`].join('\n');
+			if (typeof description === 'string' && description.length > 0) {
+				const indent = getIndentation(this.config);
+				return [...formatJsDocComment(description, { indent }), `${indent}${assignment}`].join('\n');
 			}
 
 			return `${getIndentation(this.config)}${assignment}`;

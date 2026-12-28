@@ -20,6 +20,7 @@ const { ComponentSchemaResolver } = jiti('../src/swagger-codegen/components/sche
 const { EnumParser } = jiti('../src/swagger-codegen/components/enum-parser.ts');
 const { renderSchemaType } = jiti('../src/swagger-codegen/shared/schema-type.ts');
 const { PathParse } = jiti('../src/swagger-codegen/path/index.ts');
+const { escapeJsDocText, formatJsDocComment } = jiti('../src/swagger-codegen/shared/format.ts');
 const { convertEndpointString } = jiti('../src/swagger-codegen/path/naming.ts');
 const { SchemaResolver } = jiti('../src/swagger-codegen/path/schema-resolver.ts');
 const { SUPPORTED_REQUEST_TYPES_ALL } = jiti('../src/swagger-codegen/shared/http.ts');
@@ -1422,4 +1423,333 @@ test('built CLI generates and formats projects with native paths and spaces', as
 	run(['--service', 'op', '--format', stylePath], env);
 	assert.equal(await fs.readFile(noticeFile, 'utf8'), preserved);
 	assert.equal(await prettier.check(await fs.readFile(opFile, 'utf8'), { ...style, filepath: opFile }), true);
+});
+
+test('JSDoc formatting helper escapes comment terminators and normalizes line endings', () => {
+	assert.equal(escapeJsDocText('src/**/*.ts'), 'src/**\\/*.ts');
+	assert.equal(escapeJsDocText('*/'), '*\\/');
+	assert.equal(escapeJsDocText('**/'), '**\\/');
+	assert.equal(escapeJsDocText('a*/*b'), 'a*\\/*b');
+	assert.equal(escapeJsDocText('/* keep open */'), '/* keep open *\\/');
+	assert.deepEqual(formatJsDocComment('Plain comment', { indent: '\t' }), ['\t/** Plain comment */']);
+	assert.deepEqual(formatJsDocComment('Trailing star *', { indent: '\t' }), ['\t/** Trailing star * */']);
+	assert.deepEqual(formatJsDocComment('Plain summary', { singleLine: false }), ['/**', ' * Plain summary', ' */']);
+	assert.deepEqual(formatJsDocComment('First */\r\n\r\nSecond\rThird */', { indent: '  ' }), [
+		'  /**',
+		'   * First *\\/',
+		'   *',
+		'   * Second',
+		'   * Third *\\/',
+		'   */',
+	]);
+	assert.deepEqual(formatJsDocComment(['Line 1 */', '@deprecated Old\r\nNew */'], { indent: '\t\t' }), [
+		'\t\t/**',
+		'\t\t * Line 1 *\\/',
+		'\t\t * @deprecated Old',
+		'\t\t * New *\\/',
+		'\t\t */',
+	]);
+});
+
+test('generated JSDoc comments escape */ and preserve syntax across apis, connectors, models and enums', async (context) => {
+	const root = await fixture(context);
+	const input = path.join(root, 'jsdoc-escape.json');
+	const document = {
+		openapi: '3.0.3',
+		info: { title: 'jsdoc escape', version: '1' },
+		components: {
+			schemas: {
+				FileQuery: {
+					type: 'object',
+					properties: {
+						glob: {
+							type: 'string',
+							title: 'Glob */ Pattern',
+							description: 'Glob such as src/**/*.ts',
+							example: 'packages/*/src/**/*.ts',
+							default: 'src/**/*.ts',
+						},
+						notes: {
+							type: 'string',
+							description: 'First line matching src/**/*.ts\r\n\r\nSecond line */\rThird line */',
+						},
+						multilineExampleDefault: {
+							type: 'string',
+							example: 'a\n\nb',
+							default: 'x\n\ny',
+						},
+						multilineEscapedExampleDefault: {
+							type: 'string',
+							example: 'a */\r\n\r\nb',
+							default: 'x */\r\n\r\ny',
+						},
+						nested: {
+							type: 'object',
+							properties: {
+								pattern: {
+									type: 'string',
+									description: 'Nested glob */ pattern',
+								},
+							},
+						},
+						mode: {
+							$ref: '#/components/schemas/MatchMode',
+						},
+					},
+				},
+				MatchMode: {
+					type: 'string',
+					enum: ['glob', 'multi', 'plain'],
+					'enum-descriptions': {
+						glob: 'Match src/**/*.ts',
+						multi: 'First line src/**/*.ts\r\nSecond line */ end',
+						plain: 'Plain enum description',
+					},
+				},
+				ReservedKeyEnum: {
+					type: 'string',
+					enum: ['constructor', 'toString', '__proto__', 'other'],
+					'enum-descriptions': {
+						constructor: 'Constructor */ description',
+						other: 'Other */ description',
+					},
+				},
+				ProtoKeyEnum: {
+					type: 'string',
+					enum: ['constructor', 'toString', '__proto__'],
+					'enum-descriptions': {
+						['__proto__']: 'Proto */ description',
+					},
+				},
+			},
+		},
+		paths: {
+			'/files': {
+				get: {
+					summary: 'List files matching src/**/*.ts',
+					description: 'Filter files using src/**/*.ts\r\nSupports multi-line */ notes',
+					parameters: [
+						{
+							name: 'pattern',
+							in: 'query',
+							description: 'Glob such as src/**/*.ts',
+							schema: { type: 'string' },
+						},
+						{
+							name: 'filter',
+							in: 'header',
+							deprecated: true,
+							description: 'Header glob src/**/*.ts\r\nUse pattern */ instead',
+							schema: { type: 'string', example: 'src/**/*.ts', default: 'lib/**/*.d.ts' },
+						},
+					],
+					responses: {
+						200: {
+							description: 'OK',
+							content: {
+								'application/json': {
+									schema: { $ref: '#/components/schemas/FileQuery' },
+								},
+							},
+						},
+					},
+				},
+			},
+			'/legacy-files/{glob}': {
+				get: {
+					deprecated: true,
+					summary: 'Deprecated glob src/**/*.ts\r\nUse /files */ instead',
+					description: 'Single-line header */ description',
+					parameters: [
+						{
+							name: 'glob',
+							in: 'path',
+							required: true,
+							description: 'Path glob src/**/*.ts',
+							schema: { type: 'string' },
+						},
+					],
+					responses: {
+						200: {
+							description: 'OK',
+							content: {
+								'application/json': {
+									schema: { type: 'string' },
+								},
+							},
+						},
+					},
+				},
+			},
+			'/plain': {
+				get: {
+					summary: 'Plain summary',
+					description: 'Plain description',
+					parameters: [
+						{
+							name: 'name',
+							in: 'query',
+							description: 'Plain query',
+							schema: { type: 'string' },
+						},
+					],
+					responses: { 200: { description: 'OK' } },
+				},
+			},
+		},
+	};
+	await fs.writeFile(input, JSON.stringify(document));
+
+	for (const erasableSyntaxOnly of [false, true]) {
+		const target = path.join(root, `erasable-${erasableSyntaxOnly}`);
+		const config = { ...outputConfig(target), swaggerJsonUrl: input, importEnumPath: '../../enums' };
+		config.enmuConfig.erasableSyntaxOnly = erasableSyntaxOnly;
+		await new Main().handle(config, false);
+
+		const apiFile = path.join(target, 'apis/index.ts');
+		const apiContent = await fs.readFile(apiFile, 'utf8');
+		assert.ok(apiContent.includes('/**\n * List files matching src/**\\/*.ts\n */'), apiContent);
+		assert.ok(apiContent.includes('/**\n * @deprecated Deprecated glob src/**\\/*.ts\n * Use /files *\\/ instead\n */'), apiContent);
+		assert.ok(apiContent.includes('/**\n * Plain summary\n */'), apiContent);
+
+		const connectorsDir = path.join(target, 'types/connectors');
+		const connectorFiles = (await fs.readdir(connectorsDir)).filter((file) => file.endsWith('.d.ts'));
+		const filesConnector = await fs.readFile(path.join(connectorsDir, 'files-get.d.ts'), 'utf8');
+		assert.ok(filesConnector.includes('/**\n * Filter files using src/**\\/*.ts\n * Supports multi-line *\\/ notes\n */'), filesConnector);
+		assert.ok(filesConnector.includes('\t\t/** Glob such as src/**\\/*.ts */'), filesConnector);
+		assert.ok(
+			filesConnector.includes(
+				'\t\t/**\n\t\t * Header glob src/**\\/*.ts\n\t\t * Use pattern *\\/ instead\n\t\t * @deprecated\n\t\t * @example src/**\\/*.ts\n\t\t * @default lib/**\\/*.d.ts\n\t\t */',
+			),
+			filesConnector,
+		);
+		assert.doesNotMatch(filesConnector, /\r/);
+
+		const legacyConnector = await fs.readFile(path.join(connectorsDir, 'legacy-files-glob-get.d.ts'), 'utf8');
+		assert.ok(legacyConnector.includes('/** Single-line header *\\/ description */'), legacyConnector);
+		assert.ok(legacyConnector.includes('\t\t/** Path glob src/**\\/*.ts */'), legacyConnector);
+
+		const plainConnector = await fs.readFile(path.join(connectorsDir, 'plain-get.d.ts'), 'utf8');
+		assert.ok(plainConnector.includes('/** Plain description */'), plainConnector);
+		assert.ok(plainConnector.includes('\t\t/** Plain query */'), plainConnector);
+
+		const modelContent = await fs.readFile(path.join(target, 'types/models/file-query.ts'), 'utf8');
+		assert.ok(modelContent.includes('@title Glob *\\/ Pattern'), modelContent);
+		assert.ok(modelContent.includes('@description Glob such as src/**\\/*.ts'), modelContent);
+		assert.ok(modelContent.includes('@example packages/*\\/src/**\\/*.ts'), modelContent);
+		assert.ok(modelContent.includes('@default src/**\\/*.ts'), modelContent);
+		assert.ok(modelContent.includes('\t/**\n\t * @description First line matching src/**\\/*.ts\n\t * Second line *\\/\n\t * Third line *\\/\n\t */'), modelContent);
+		assert.ok(
+			modelContent.includes('\t/**\n\t * @default x\n\t *\n\t * y\n\t * @example a\n\t *\n\t * b\n\t */\n\tmultilineExampleDefault?: string;'),
+			modelContent,
+		);
+		assert.ok(
+			modelContent.includes('\t/**\n\t * @default x *\\/\n\t *\n\t * y\n\t * @example a *\\/\n\t *\n\t * b\n\t */\n\tmultilineEscapedExampleDefault?: string;'),
+			modelContent,
+		);
+		assert.ok(modelContent.includes('\t\t/**\n\t\t * @description Nested glob *\\/ pattern\n\t\t */'), modelContent);
+		assert.doesNotMatch(modelContent, /\r/);
+
+		const enumContent = await fs.readFile(path.join(target, 'enums/match-mode.ts'), 'utf8');
+		assert.ok(enumContent.includes('\t/** Match src/**\\/*.ts */'), enumContent);
+		assert.ok(enumContent.includes('\t/**\n\t * First line src/**\\/*.ts\n\t * Second line *\\/ end\n\t */'), enumContent);
+		assert.ok(enumContent.includes('\t/** Plain enum description */'), enumContent);
+		assert.doesNotMatch(enumContent, /\r/);
+
+		const reservedEnumContent = await fs.readFile(path.join(target, 'enums/reserved-key-enum.ts'), 'utf8');
+		const protoEnumContent = await fs.readFile(path.join(target, 'enums/proto-key-enum.ts'), 'utf8');
+		if (erasableSyntaxOnly) {
+			assert.equal(
+				reservedEnumContent,
+				[
+					'export const ReservedKeyEnum = {',
+					'\t/** Constructor *\\/ description */',
+					'\tCONSTRUCTOR: "constructor",',
+					'\tTOSTRING: "toString",',
+					'\t__PROTO__: "__proto__",',
+					'\t/** Other *\\/ description */',
+					'\tOTHER: "other",',
+					'} as const;',
+					'',
+					'export type ReservedKeyEnumType = typeof ReservedKeyEnum[keyof typeof ReservedKeyEnum];',
+				].join('\n'),
+			);
+			assert.equal(
+				protoEnumContent,
+				[
+					'export const ProtoKeyEnum = {',
+					'\tCONSTRUCTOR: "constructor",',
+					'\tTOSTRING: "toString",',
+					'\t/** Proto *\\/ description */',
+					'\t__PROTO__: "__proto__",',
+					'} as const;',
+					'',
+					'export type ProtoKeyEnumType = typeof ProtoKeyEnum[keyof typeof ProtoKeyEnum];',
+				].join('\n'),
+			);
+		} else {
+			assert.equal(
+				reservedEnumContent,
+				[
+					'export enum ReservedKeyEnum {',
+					'\t/** Constructor *\\/ description */',
+					'\tCONSTRUCTOR = "constructor",',
+					'\tTOSTRING = "toString",',
+					'\t__PROTO__ = "__proto__",',
+					'\t/** Other *\\/ description */',
+					'\tOTHER = "other",',
+					'}',
+				].join('\n'),
+			);
+			assert.equal(
+				protoEnumContent,
+				[
+					'export enum ProtoKeyEnum {',
+					'\tCONSTRUCTOR = "constructor",',
+					'\tTOSTRING = "toString",',
+					'\t/** Proto *\\/ description */',
+					'\t__PROTO__ = "__proto__",',
+					'}',
+				].join('\n'),
+			);
+		}
+
+		// 补一个最小 ./config/fetch 与全局 IRequestFnParams 声明，保证生成的所有 .ts / .d.ts 可通过完整的 TypeScript 语法与类型校验
+		const apiStub = path.join(target, 'apis/config/fetch.d.ts');
+		await fs.mkdir(path.dirname(apiStub), { recursive: true });
+		await fs.writeFile(
+			apiStub,
+			'export declare function GET<T = unknown>(url: string, params?: unknown, level?: string): Promise<T>;\n',
+		);
+		const envStub = path.join(target, 'apis/env.d.ts');
+		await fs.writeFile(envStub, 'interface IRequestFnParams { [key: string]: unknown; }\n');
+
+		const allFiles = [
+			...ts.sys.readDirectory(path.join(target, 'apis'), ['.ts']),
+			...ts.sys.readDirectory(path.join(target, 'types'), ['.ts']),
+			...ts.sys.readDirectory(path.join(target, 'enums'), ['.ts']),
+		];
+		assert.ok(connectorFiles.length >= 3);
+		for (const file of allFiles) {
+			const content = await fs.readFile(file, 'utf8');
+			const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+			assert.equal(source.parseDiagnostics.length, 0, `${file}: ${JSON.stringify(source.parseDiagnostics)}`);
+		}
+
+		const options = {
+			strict: true,
+			noEmit: true,
+			skipLibCheck: false,
+			types: [],
+			target: ts.ScriptTarget.ES2022,
+			module: ts.ModuleKind.ESNext,
+			moduleResolution: ts.ModuleResolutionKind.Bundler,
+		};
+		const host = ts.createCompilerHost(options);
+		const program = ts.createProgram(allFiles, options, host);
+		const syntacticDiagnostics = program.getSyntacticDiagnostics();
+		assert.equal(syntacticDiagnostics.length, 0, ts.formatDiagnosticsWithColorAndContext(syntacticDiagnostics, host));
+		const preEmitDiagnostics = ts.getPreEmitDiagnostics(program);
+		assert.equal(preEmitDiagnostics.length, 0, ts.formatDiagnosticsWithColorAndContext(preEmitDiagnostics, host));
+	}
 });

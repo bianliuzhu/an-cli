@@ -20,7 +20,7 @@ import type {
 } from '../types';
 
 import { formatParseError, log } from '../../utils';
-import { applyFormattingDefaults, getIndentation, indentContinuationLines } from '../shared/format';
+import { applyFormattingDefaults, formatJsDocComment, getIndentation, indentContinuationLines } from '../shared/format';
 import { SUPPORTED_REQUEST_TYPES_ALL, SUPPORTED_REQUEST_UPLOAD_TYPES } from '../shared/http';
 import { formatPropertyName, sanitizeIdentifierName } from '../shared/naming';
 import { convertEndpointString } from './naming';
@@ -133,7 +133,6 @@ export class PathParse {
 	}
 
 	private generateParamComment(param: ParameterObject, indent: string): string[] {
-		const comments: string[] = [];
 		const commentLines: string[] = [];
 
 		if (param.description) {
@@ -156,25 +155,11 @@ export class PathParse {
 			commentLines.push(`@default ${defaultStr}`);
 		}
 
-		if (commentLines.length > 0) {
-			if (commentLines.length === 1 && !commentLines[0].includes('\n')) {
-				comments.push(`${indent}/** ${commentLines[0]} */`);
-			} else {
-				comments.push(`${indent}/**`);
-				commentLines.forEach((line) => {
-					if (line.includes('\n')) {
-						line.split('\n').forEach((subLine) => {
-							comments.push(`${indent} * ${subLine}`);
-						});
-					} else {
-						comments.push(`${indent} * ${line}`);
-					}
-				});
-				comments.push(`${indent} */`);
-			}
+		if (commentLines.length === 0) {
+			return [];
 		}
 
-		return comments;
+		return formatJsDocComment(commentLines, { indent });
 	}
 
 	private parametersItemHandle(item: ReferenceObject | ParameterObject, path: string[], query: string[], header: string[]) {
@@ -622,7 +607,8 @@ export class PathParse {
 				this.responseHandle(methodItems.responses);
 
 				if (methodItems.summary) {
-					apiListFileContent.push(['/**', '\n', methodItems.deprecated ? ` * @deprecated ${methodItems.summary}` : ` * ${methodItems.summary}`, '\n', ' */'].join(''));
+					const summaryText = methodItems.deprecated ? `@deprecated ${methodItems.summary}` : methodItems.summary;
+					apiListFileContent.push(formatJsDocComment(summaryText, { singleLine: false }).join('\n'));
 				}
 
 				const apistr = this.apiRequestItemHandle(this.contentBody);

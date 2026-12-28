@@ -2,7 +2,7 @@ import type { SchemaDiagnostics } from '../shared/schema-diagnostics';
 import type { ArraySchemaObject, ComponentSchemas, ConfigType, NonArraySchemaObject, ReferenceObject, RenderEntry, SchemaObject } from '../types';
 
 import { log } from '../../utils';
-import { getIndentation, getLineEnding } from '../shared/format';
+import { formatJsDocComment, getIndentation, getLineEnding } from '../shared/format';
 import { adjustImportPathForSegment, appendEnumSegment, createSchemaNameMap, getEnumSegment, getEnumTypeName, getServerSegment, typeNameToFileName } from '../shared/naming';
 import {
 	directionalTypeName,
@@ -60,7 +60,7 @@ export class ComponentSchemaResolver {
 			lines.push(`@title ${title}`);
 		}
 		if (description) {
-			description.split('\n').forEach((line, i) => lines.push(i === 0 ? `@description ${line}` : line));
+			description.split(/\r?\n|\r/).forEach((line, i) => lines.push(i === 0 ? `@description ${line}` : line));
 		}
 
 		if ('deprecated' in schemaSource && schemaSource.deprecated) {
@@ -101,20 +101,10 @@ export class ComponentSchemaResolver {
 			lines.push(...constraintLines);
 		}
 
-		if (!lines.length) return '';
+		const nonEmptyLines = lines.filter(Boolean);
+		if (!nonEmptyLines.length) return '';
 
-		const rendered = ['/**'];
-		lines.forEach((line) => {
-			if (!line) return;
-			line = line.replace(/\*\//g, '* /');
-			if (line.includes('\n')) {
-				line.split('\n').forEach((sub) => rendered.push(` * ${sub}`));
-			} else {
-				rendered.push(` * ${line}`);
-			}
-		});
-		rendered.push(' */');
-		return rendered.join('\n');
+		return formatJsDocComment(nonEmptyLines, { singleLine: false }).join('\n');
 	}
 
 	private nameTheHumpCenterStroke(ref: string): ComponentReferenceMetadata {
